@@ -49,7 +49,7 @@ python3 wrapped.py --test      # 自检
 | 字段 | 说明 |
 |---|---|
 | `year` | 统计哪一年 |
-| `timezone` / `tz_label` | 按哪个时区算时间，例如 `Asia/Shanghai` / `北京` |
+| `timezone` / `tz_label` | 按哪个时区算时间，`tz_label` 是卡片上显示的地名；常用时区见下表 |
 | `handle` | 卡片上的署名 |
 | `tagline` | 时间那一格右边的一句话，可以留空 |
 | `avatar` | 头像图片路径，相对项目目录；留空就显示署名首字母 |
@@ -58,6 +58,24 @@ python3 wrapped.py --test      # 自检
 | `skip_projects` | 不上项目榜的文件夹名；家目录自动跳过 |
 | `project_labels` | 文件夹名 → 卡片上显示的名字，不想露出真实文件夹名就在这里改 |
 | `ignore_phrases` | 不上口头禅榜的短句，标点不用管 |
+
+常用时区（夏令时自动处理）：
+
+| `timezone` | 地区 |
+|---|---|
+| `Asia/Shanghai` | 北京 / 上海 |
+| `Asia/Hong_Kong` | 香港 |
+| `Asia/Taipei` | 台北 |
+| `Asia/Tokyo` | 东京 |
+| `Asia/Singapore` | 新加坡 |
+| `Europe/London` | 伦敦 |
+| `America/New_York` | 纽约 / 新泽西 / 多伦多（美东） |
+| `America/Chicago` | 芝加哥 / 达拉斯（美中） |
+| `America/Denver` | 丹佛（山地时间） |
+| `America/Phoenix` | 凤凰城（不实行夏令时） |
+| `America/Los_Angeles` | 洛杉矶 / 旧金山 / 西雅图 / 温哥华（太平洋） |
+
+例如人在纽约：`"timezone": "America/New_York", "tz_label": "纽约"`。其他城市查 [IANA 时区列表](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)。
 
 `config.json`、头像、生成的网页和长图都在 `.gitignore` 里，不会被提交。
 
