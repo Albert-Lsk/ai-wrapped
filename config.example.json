@@ -1,0 +1,15 @@
+{
+  "year": 2026,
+  "timezone": "Asia/Shanghai",
+  "tz_label": "北京",
+  "handle": "@your-name",
+  "tagline": "",
+  "avatar": "",
+  "out": "wrapped.png",
+  "christmas": false,
+  "skip_projects": [],
+  "project_labels": {
+    "my-blog": "个人博客"
+  },
+  "ignore_phrases": []
+}

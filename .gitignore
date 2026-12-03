@@ -1,0 +1,8 @@
+# 个人数据：不进仓库
+config.json
+index.html
+*.png
+!docs/demo.png
+assets/
+.DS_Store
+docs/demo.html

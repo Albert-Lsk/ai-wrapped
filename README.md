@@ -1,0 +1,86 @@
+# AI Wrapped：你和 AI 一起干活的年度报告
+
+读本机 Claude Code 和 Codex 的对话记录，统计你一年和 AI 一起干了多少活，生成一张 1080 宽的竖版长图，适合年底发朋友圈、即刻或公众号。
+
+灵感来自 GitHub 年度卡片。全部在本地跑，不上传任何数据。
+
+<img src="docs/demo.png" width="360" alt="示例图（随机假数据）">
+
+*示例图用的是随机假数据（`python3 wrapped.py --demo` 生成）。*
+
+## 卡片上有什么
+
+- 一年发给 AI 的消息数，Claude / Codex 各多少，按月柱状图
+- 最长连续天数、全年在线天数、最卷的月份和最卷的一天
+- 开过多少对话，别的 agent 派给 Codex 的活单独计数
+- 最常出没的时间、一天里最安静的三个小时
+- 年度口头禅和其他高频短句
+- 切换模型次数、一共吞吐多少 token
+- 泡得最久的五个项目
+- 每天消息数的热力图
+- 可选的圣诞装饰：彩灯、圣诞帽、飘雪、积雪、礼物盒
+
+## 用法
+
+需要 Python 3.9 以上，不用装第三方库。
+
+```bash
+git clone https://github.com/Albert-Lsk/ai-wrapped.git && cd ai-wrapped
+cp config.example.json config.json   # 改成你自己的
+python3 wrapped.py                    # 统计 → index.html → 截长图
+```
+
+其他命令：
+
+```bash
+python3 wrapped.py --no-shot   # 只出网页 index.html，不截图
+python3 wrapped.py --demo      # 用随机假数据出示例图 docs/demo.png
+python3 wrapped.py --test      # 自检
+```
+
+截图按顺序找这几样，有哪个用哪个：
+
+1. ego-browser（Ego Lite 浏览器的命令行），能找到 `ego-browser` 命令就用它
+2. Playwright：`pip install playwright && playwright install chromium`
+3. 都没有就只出网页，用浏览器打开 `index.html` 自己截
+
+## 配置 `config.json`
+
+| 字段 | 说明 |
+|---|---|
+| `year` | 统计哪一年 |
+| `timezone` / `tz_label` | 按哪个时区算时间，例如 `Asia/Shanghai` / `北京` |
+| `handle` | 卡片上的署名 |
+| `tagline` | 时间那一格右边的一句话，可以留空 |
+| `avatar` | 头像图片路径，相对项目目录；留空就显示署名首字母 |
+| `out` | 长图文件名 |
+| `christmas` | `true` 打开圣诞装饰 |
+| `skip_projects` | 不上项目榜的文件夹名；家目录自动跳过 |
+| `project_labels` | 文件夹名 → 卡片上显示的名字，不想露出真实文件夹名就在这里改 |
+| `ignore_phrases` | 不上口头禅榜的短句，标点不用管 |
+
+`config.json`、头像、生成的网页和长图都在 `.gitignore` 里，不会被提交。
+
+## 数据从哪来、怎么算
+
+| 数据 | 来源 |
+|---|---|
+| Claude 消息 | `~/.claude/history.jsonl`（你在 Claude Code 里输入的每一条） |
+| Codex 消息 | `~/.codex/sessions/<年>/**/*.jsonl` 里你发的消息；`codex exec` 这类由别的 agent 发起的会话只计入“派给 Codex 的活” |
+| token | Codex 取每个会话最后一次的累计用量；Claude 取对话记录里每条回复的 usage，按消息 id 去重。两边都包含缓存的重复读取，所以数字会很大 |
+| 项目 | 对话所在文件夹的名字 |
+
+几点要知道：
+
+- **Claude Code 默认只保留 30 天的完整对话。** 想算全年的 token，先在 `~/.claude/settings.json` 里把 `cleanupPeriodDays` 调大。`history.jsonl` 里的输入不受这个影响，消息数照样能算全。
+- 口头禅只看 8 个字以内、不是纯英文的短句。
+- 生成的网页里如果出现疑似 API Key 的字符串（`sk-`、`ghp_` 之类开头），会自动打码。
+- 网页从 Google Fonts 加载字体，这是唯一的网络请求。
+
+## 改版式
+
+版式在 `template.html`。数据由 `wrapped.py` 注入到页面里的 `S` 对象，改样式不用动 Python。
+
+## License
+
+MIT
