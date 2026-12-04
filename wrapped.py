@@ -111,13 +111,14 @@ def collect():
             if len(k) >= 2 and not k.isascii() and k not in IGNORE: phrases[k][txt] += 1
 
     cx_sessions = 0; dispatched = 0; cx_tokens = 0; skipped = 0; cx_switch = 0; sub_msgs = 0
+    tok_seen = set()  # 老版本分叉的子代理会原样抄一份父会话的 token 记录，一模一样的只算一次
     model_tok = collections.Counter(); cx_eff = collections.Counter(); cl_eff = collections.Counter()
     y = C["year"]
     for f in pick_codex(glob.glob(f"{H}/.codex/sessions/{y}/**/rollout-*.jsonl*", recursive=True)
                         + glob.glob(f"{H}/.codex/archived_sessions/rollout-{y}-*.jsonl*")):
         src = read_lines(f)
         if src is None: skipped += 1; continue
-        kind = cwd = model = cur = None; tok = 0; n = 0
+        kind = cwd = model = cur = last = None; tok = 0; n = 0
         for l in src:
             # ponytail: 子串预筛，跳过占绝大多数的模型回复行，几十 GB 时快很多
             if not any(k in l for k in ('"session_meta"', '"token_count"', '"item_completed"', '"turn_context"')): continue
@@ -134,9 +135,14 @@ def collect():
                     if cur and model and cur != model: cx_switch += 1
                     model = cur
             elif ty == "event_msg" and p.get("type") == "token_count" and p.get("info"):
-                t = (p["info"].get("total_token_usage") or {}).get("total_tokens", 0)
-                if t > tok and cur: model_tok[cur] += t - tok  # 累计值的增量，按当时用的模型分
-                tok = max(tok, t)
+                # 分叉出来的子代理、续写的分段，累计值是接着父会话往上加的，不能直接取最大值：
+                # 第一条只算这一轮的用量，之后算累计值的增量
+                info = p["info"]; t = (info.get("total_token_usage") or {}).get("total_tokens", 0)
+                lu = info.get("last_token_usage") or {}; tu = info.get("total_token_usage") or {}
+                key = (t, lu.get("total_tokens"), tu.get("input_tokens"), tu.get("output_tokens"), lu.get("input_tokens"))
+                add = 0 if key in tok_seen else lu.get("total_tokens", 0) if last is None else max(0, t - last)
+                tok_seen.add(key); last = max(last or 0, t); tok += add
+                if cur: model_tok[cur] += add  # 按当时用的模型分
             elif (ty == "event_msg" and p.get("type") == "item_completed"
                   and (p.get("item") or {}).get("type") == "UserMessage"):
                 if kind == "subagent": sub_msgs += 1
