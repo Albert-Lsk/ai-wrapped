@@ -15,11 +15,23 @@ CFG = f"{R}/config.json" if os.path.exists(f"{R}/config.json") and "--demo" not 
 C = json.load(open(CFG))
 TZ = ZoneInfo(C["timezone"])
 AGENT_ORIGINS = {"codex_exec", "multica-agent-sdk"}  # 别的 agent 派给 Codex 的活，不算本人消息
+AGENT_SOURCES = {"subagent", "guardian_review", "agent_created_thread"}  # Codex 自己开的子代理、审查
+CHATS = f"{H}/Documents/Codex/"  # Codex 桌面端没选项目的聊天，每次一个 <日期>/<标题> 文件夹
 PUNCT = "？?！!。.~～ "
 IGNORE = {x.strip(PUNCT) for x in C.get("ignore_phrases", [])}  # 不上口头禅榜的短句
 
 
-def name(p): return os.path.basename((p or H).rstrip("/")) or "~"
+def name(p):
+    if (p or "").startswith(CHATS): return "Codex 聊天"  # 合成一个项目，不然每次聊天各算一个
+    return os.path.basename((p or H).rstrip("/")) or "~"
+
+
+def codex_kind(meta):
+    """按会话的第一条 session_meta 判断谁开的：user 本人；automation 定时任务，第一条是任务提示词，
+    后面的才是本人追问；agent 别的 agent 或 Codex 子代理，消息都不是本人发的"""
+    if (meta.get("originator") in AGENT_ORIGINS or meta.get("thread_source") in AGENT_SOURCES
+            or "subagent" in json.dumps(meta.get("source"))): return "agent"
+    return "automation" if meta.get("thread_source") == "automation" else "user"
 
 
 def longest_streak(days):
@@ -84,27 +96,35 @@ def collect():
             k = txt.strip(PUNCT)
             if len(k) >= 2 and not k.isascii() and k not in IGNORE: phrases[k][txt] += 1
 
-    cx_sessions = 0; dispatched = 0; cx_tokens = 0; skipped = 0
+    cx_sessions = 0; dispatched = 0; cx_tokens = 0; skipped = 0; cx_switch = 0
     y = C["year"]
     for f in pick_codex(glob.glob(f"{H}/.codex/sessions/{y}/**/rollout-*.jsonl*", recursive=True)
                         + glob.glob(f"{H}/.codex/archived_sessions/rollout-{y}-*.jsonl*")):
         src = read_lines(f)
         if src is None: skipped += 1; continue
-        orig = cwd = None; tok = 0
+        kind = cwd = model = None; tok = 0; n = 0
         for l in src:
             # ponytail: 子串预筛，跳过占绝大多数的模型回复行，几十 GB 时快很多
-            if '"session_meta"' not in l and '"token_count"' not in l and '"item_completed"' not in l: continue
+            if not any(k in l for k in ('"session_meta"', '"token_count"', '"item_completed"', '"turn_context"')): continue
             try: d = json.loads(l)
             except ValueError: continue
             p = d.get("payload", {}); ty = d.get("type")
-            if ty == "session_meta": orig, cwd = p.get("originator"), p.get("cwd")
+            if ty == "session_meta":
+                if kind is None: kind, cwd = codex_kind(p), p.get("cwd")  # 分叉出来的会话后面还抄着父会话的 meta，只认第一条
+            elif ty == "turn_context" and kind == "user":
+                # Codex 的 /model 和桌面端选模型都不留命令记录，只能看每轮用的模型变没变
+                m = p.get("model")
+                if m and model and m != model: cx_switch += 1
+                model = m or model
             elif ty == "event_msg" and p.get("type") == "token_count" and p.get("info"):
                 tok = max(tok, (p["info"].get("total_token_usage") or {}).get("total_tokens", 0))
             elif (ty == "event_msg" and p.get("type") == "item_completed"
-                  and (p.get("item") or {}).get("type") == "UserMessage" and orig not in AGENT_ORIGINS):
+                  and (p.get("item") or {}).get("type") == "UserMessage" and kind != "agent"):
+                n += 1
+                if kind == "automation" and n == 1: continue
                 t = datetime.datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).astimezone(TZ)
                 ev.append((t, "codex", name(cwd)))
-        if orig in AGENT_ORIGINS: dispatched += 1
+        if kind in ("agent", "automation"): dispatched += 1
         else: cx_sessions += 1
         cx_tokens += tok
     if skipped: print(f"跳过了 {skipped} 个压缩的 Codex 会话：装 zstd（brew install zstd）或用 Python 3.14 以上就能读", file=sys.stderr)
@@ -122,7 +142,7 @@ def collect():
             seen.add(mid); cl_first = min(cl_first or ts, ts)
             cl_tokens += sum(u.get(k) or 0 for k in
                              ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
-    return ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first
+    return ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch
 
 
 def demo_collect():
@@ -140,11 +160,11 @@ def demo_collect():
     phrases = collections.defaultdict(collections.Counter)
     for k, v in {"继续": 31, "可以": 22, "好的": 17, "开始吧": 12, "完成了吗？": 40, "再改改": 9}.items():
         phrases[k.strip(PUNCT)][k] = v
-    return ev, set(range(240)), collections.Counter({"/model": 66}), phrases, 410, 18, 9.1e9, 3.3e9, ""
+    return ev, set(range(240)), collections.Counter({"/model": 66}), phrases, 410, 18, 9.1e9, 3.3e9, "", 24
 
 
 def stats(demo=False):
-    ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first = demo_collect() if demo else collect()
+    ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch = demo_collect() if demo else collect()
     if not ev: sys.exit(f"没找到 {C['year']} 年的 Claude Code / Codex 记录")
     ev.sort()
     daily = collections.Counter(e[0].date() for e in ev)
@@ -170,7 +190,7 @@ def stats(demo=False):
         hours=hours, peak=[hour_word(peak), peak], quiet=f"{q}–{(q + 2) % 24} 点",
         catch=[max(phrases[top], key=phrases[top].get) if top else "", sum(phrases[top].values()) if top else 0],
         chips=[[k, sum(phrases[k].values())] for k in ranked[1:6]],
-        model_switch=slash.get("/model", 0),
+        model_switch=slash.get("/model", 0) + cx_switch,
         tok_total=yi(cx_tokens + cl_tokens), tok_split=f"Codex {yi(cx_tokens)} + Claude {yi(cl_tokens)}",
         claude_tokens_since=(cl_first or "")[:10],
         projects=[[C["project_labels"].get(n, n), v] for n, v in proj.most_common() if n not in set(C.get("skip_projects", [])) | {name(H)}][:5],
@@ -214,6 +234,11 @@ def test():
     h = [5] * 24; h[23] = h[0] = h[1] = 0
     assert quiet_window(h) == 23
     assert pick_codex(["a/x.jsonl.zst", "b/x.jsonl", "a/y.jsonl.zst", "b/y.jsonl.zst", "a/.DS_Store"]) == ["a/y.jsonl.zst", "b/x.jsonl"]
+    assert codex_kind({"originator": "Codex Desktop", "thread_source": "user", "source": "vscode"}) == "user"
+    assert codex_kind({"originator": "Codex Desktop", "source": {"subagent": {"other": "guardian"}}}) == "agent"
+    assert codex_kind({"originator": "codex_exec", "source": "exec"}) == "agent"
+    assert codex_kind({"thread_source": "automation", "source": "vscode"}) == "automation"
+    assert name(CHATS + "2026-11-20/some-title") == "Codex 聊天"
     assert hour_word(4) == "凌晨" and hour_word(12) == "中午" and hour_word(21) == "晚上"
     print("ok")
 

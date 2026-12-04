@@ -12,7 +12,7 @@
 
 - 一年发给 AI 的消息数，Claude / Codex 各多少，按月柱状图
 - 最长连续天数、全年在线天数、最卷的月份和最卷的一天
-- 开过多少对话，别的 agent 派给 Codex 的活单独计数
+- 开过多少对话，别的 agent、子代理、定时任务派给 Codex 的活单独计数
 - 最常出没的时间、一天里最安静的三个小时
 - 年度口头禅和其他高频短句
 - 切换模型次数、一共吞吐多少 token
@@ -84,9 +84,10 @@ python3 wrapped.py --test      # 自检
 | 数据 | 来源 |
 |---|---|
 | Claude 消息 | `~/.claude/history.jsonl`（你在 Claude Code 里输入的每一条） |
-| Codex 消息 | `~/.codex/sessions/<年>/` 和 `~/.codex/archived_sessions/` 里你发的消息，包括 Codex 自动压缩成 `.jsonl.zst` 的旧会话和你归档的会话；同一个会话只算一次。`codex exec` 这类由别的 agent 发起的会话只计入“派给 Codex 的活” |
+| Codex 消息 | `~/.codex/sessions/<年>/` 和 `~/.codex/archived_sessions/` 里你发的消息，包括 Codex 自动压缩成 `.jsonl.zst` 的旧会话和你归档的会话；同一个会话只算一次。`codex exec`、Codex 子代理、自动审查这类会话里的消息是 agent 写的，不算你的，会话只计入“派给 Codex 的活”；定时任务（Automation）的第一条是任务提示词不算，你在里面的追问照算 |
 | token | Codex 取每个会话最后一次的累计用量；Claude 取对话记录里每条回复的 usage，按消息 id 去重。两边都包含缓存的重复读取，所以数字会很大 |
-| 项目 | 对话所在文件夹的名字 |
+| 切换模型 | Claude 数你输入 `/model` 的次数；Codex 不留这条命令，数的是同一个会话里模型前后变了几次（终端 `/model` 和桌面端选模型都算） |
+| 项目 | 对话所在文件夹的名字；Codex 桌面端没选项目的聊天（`~/Documents/Codex/` 下）合成一个“Codex 聊天” |
 
 几点要知道：
 
