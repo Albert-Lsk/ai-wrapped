@@ -16,7 +16,6 @@ C = json.load(open(CFG))
 TZ = ZoneInfo(C["timezone"])
 AGENT_ORIGINS = {"codex_exec", "multica-agent-sdk"}  # 别的 agent 派给 Codex 的活，不算本人消息
 AGENT_SOURCES = {"subagent", "guardian_review", "agent_created_thread"}  # Codex 自己开的子代理、审查
-AGENT_LABELS = {"general-purpose": "通用代理", "fork": "分身 fork", "Explore": "搜索员 Explore", "Plan": "规划师 Plan"}  # Claude 内置子代理类型
 CHATS = f"{H}/Documents/Codex/"  # Codex 桌面端没选项目的聊天，每次一个 <日期>/<标题> 文件夹
 PUNCT = "？?！!。.~～ "
 IGNORE = {x.strip(PUNCT) for x in C.get("ignore_phrases", [])}  # 不上口头禅榜的短句
@@ -113,7 +112,6 @@ def collect():
 
     cx_sessions = 0; dispatched = 0; cx_tokens = 0; skipped = 0; cx_switch = 0; sub_msgs = 0
     model_tok = collections.Counter(); cx_eff = collections.Counter(); cl_eff = collections.Counter()
-    nicks = collections.Counter(); cl_agents = collections.Counter()
     y = C["year"]
     for f in pick_codex(glob.glob(f"{H}/.codex/sessions/{y}/**/rollout-*.jsonl*", recursive=True)
                         + glob.glob(f"{H}/.codex/archived_sessions/rollout-{y}-*.jsonl*")):
@@ -127,11 +125,7 @@ def collect():
             except ValueError: continue
             p = d.get("payload", {}); ty = d.get("type")
             if ty == "session_meta":
-                if kind is None:  # 分叉出来的会话后面还抄着父会话的 meta，只认第一条
-                    kind, cwd = codex_kind(p), p.get("cwd")
-                    nick = p.get("agent_nickname") or (((p.get("source") or {}) if isinstance(p.get("source"), dict) else {})
-                                                        .get("subagent", {}).get("thread_spawn") or {}).get("agent_nickname")
-                    if kind == "subagent" and nick: nicks[nick] += 1
+                if kind is None: kind, cwd = codex_kind(p), p.get("cwd")  # 分叉出来的会话后面还抄着父会话的 meta，只认第一条
             elif ty == "turn_context":
                 cur = p.get("model") or cur  # 之后的 token 记到这个模型头上
                 if kind == "user":
@@ -165,19 +159,14 @@ def collect():
             except ValueError: continue
             m = d.get("message") or {}; u = m.get("usage"); mid = m.get("id") or d.get("uuid")
             ts = d.get("timestamp") or ""
-            if not ts.startswith(str(C["year"])): continue
-            # 同一条回复的每个内容块各写一行，派子代理的 tool_use 可能不在第一行，所以去重前先数
-            for b in m.get("content") or []:
-                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task") and b.get("id") not in seen:
-                    seen.add(b.get("id")); cl_agents[(b.get("input") or {}).get("subagent_type") or "general-purpose"] += 1
-            if not isinstance(u, dict) or mid in seen: continue
+            if not isinstance(u, dict) or mid in seen or not ts.startswith(str(C["year"])): continue
             seen.add(mid); cl_first = min(cl_first or ts, ts)
             n = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
             cl_tokens += n
             if m.get("model", "").startswith("claude-"): model_tok[m["model"]] += n
             if d.get("effort") and "/subagents/" not in f: cl_eff[d["effort"]] += 1  # 只看主对话，子代理的档位不是你选的
     return ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch, sub_msgs, \
-        dict(model_tok=model_tok, cx_eff=cx_eff, cl_eff=cl_eff, nicks=nicks, cl_agents=cl_agents)
+        dict(model_tok=model_tok, cx_eff=cx_eff, cl_eff=cl_eff)
 
 
 def demo_collect():
@@ -197,8 +186,7 @@ def demo_collect():
         phrases[k.strip(PUNCT)][k] = v
     return ev, set(range(240)), collections.Counter({"/model": 66}), phrases, 410, 18, 9.1e9, 3.3e9, "", 24, 1830, dict(
         model_tok=collections.Counter({"gpt-5.5": 5.2e9, "claude-opus-5-5": 2.6e9, "gpt-5.4": 2.4e9, "gpt-5.4-mini": 1.5e9, "claude-sonnet-5-5": 0.7e9}),
-        cx_eff=collections.Counter({"medium": 300, "high": 120}), cl_eff=collections.Counter({"high": 900, "max": 200}),
-        nicks=collections.Counter({"Darwin": 21, "Newton": 17}), cl_agents=collections.Counter({"Explore": 64, "general-purpose": 40}))
+        cx_eff=collections.Counter({"medium": 300, "high": 120}), cl_eff=collections.Counter({"high": 900, "max": 200}))
 
 
 def stats(demo=False):
@@ -217,7 +205,6 @@ def stats(demo=False):
     proj = collections.Counter(e[2] for e in ev)
     yi = lambda n: f"{n / 1e8:,.0f} 亿"
     md = lambda d: f"{d.month}.{d.day}"
-    ca = X["cl_agents"].most_common(1)
     S = dict(
         year=C["year"], christmas=C.get("christmas", False), handle=C["handle"], tagline=C.get("tagline", ""), tz_label=C["tz_label"],
         avatar="file://" + os.path.join(R, C["avatar"]) if C.get("avatar") else "",
@@ -232,9 +219,6 @@ def stats(demo=False):
         model_switch=slash.get("/model", 0) + cx_switch,
         effort=dict(claude=top_share(X["cl_eff"]), codex=top_share(X["cx_eff"])),
         models=[[model_name(k), v] for k, v in X["model_tok"].most_common(5)],
-        agents=dict(codex=list(X["nicks"].most_common(1)[0]) if X["nicks"] else None,
-                    claude=[AGENT_LABELS.get(ca[0][0], ca[0][0]), ca[0][1]] if ca else None,
-                    codex_n=sum(X["nicks"].values()), claude_n=sum(X["cl_agents"].values())),
         tok_total=yi(cx_tokens + cl_tokens), tok_split=f"Codex {yi(cx_tokens)} + Claude {yi(cl_tokens)}",
         claude_tokens_since=(cl_first or "")[:10],
         projects=[[C["project_labels"].get(n, n), v] for n, v in proj.most_common() if n not in set(C.get("skip_projects", [])) | {name(H)}][:5],
