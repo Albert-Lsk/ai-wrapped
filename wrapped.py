@@ -169,7 +169,8 @@ def collect():
             seen.add(mid); cl_first = min(cl_first or ts, ts)
             n = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
             cl_tokens += n
-            if m.get("model", "").startswith("claude-"): model_tok[m["model"]] += n
+            # Claude Code 接 DeepSeek、Kimi 这类第三方模型时，这里记的就是那个模型的名字，一起排
+            if m.get("model") and m["model"] != "<synthetic>": model_tok[m["model"].split("[")[0]] += n
             if d.get("effort") and "/subagents/" not in f: cl_eff[d["effort"]] += 1  # 只看主对话，子代理的档位不是你选的
     return ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch, sub_msgs, \
         dict(model_tok=model_tok, cx_eff=cx_eff, cl_eff=cl_eff)
@@ -274,7 +275,7 @@ def test():
     assert codex_kind({"thread_source": "automation", "source": "vscode"}) == "automation"
     assert name(CHATS + "2026-11-20/some-title") == "Codex 聊天"
     assert model_name("claude-haiku-4-5-20251001") == "Claude Haiku 4.5" and model_name("claude-opus-5") == "Claude Opus 5"
-    assert model_name("gpt-5.5") == "gpt-5.5" and top_share(collections.Counter(a=3, b=1)) == ["a", 75]
+    assert model_name("gpt-5.5") == "gpt-5.5" and model_name("deepseek-v4-flash") == "deepseek-v4-flash" and top_share(collections.Counter(a=3, b=1)) == ["a", 75]
     assert hour_word(4) == "凌晨" and hour_word(12) == "中午" and hour_word(21) == "晚上"
     print("ok")
 

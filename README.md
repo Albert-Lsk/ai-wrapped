@@ -89,7 +89,7 @@ python3 wrapped.py --test      # 自检
 | token | Codex 按每个会话里累计用量的增量算：子代理从父会话分叉时会带着父会话的累计值，老版本还会原样抄一份父会话的 token 记录，这两种都去掉，只算新用掉的；Claude 取对话记录里每条回复的 usage，按消息 id 去重。两边都包含缓存的重复读取，所以数字会很大 |
 | 切换模型 | Claude 数你输入 `/model` 的次数；Codex 不留这条命令，数的是同一个会话里模型前后变了几次（终端 `/model` 和桌面端选模型都算） |
 | 推理档位 | Claude 取主对话每条回复记录的档位，子代理的不算；Codex 取你自己开的会话里每一轮的档位 |
-| 模型用量 | Claude 按每条回复的 token 记到对应模型；Codex 按 token 累计值的增量，记到当时那一轮用的模型。和 token 总数一样，Claude 只算得到还留着的对话 |
+| 模型用量 | Claude 按每条回复的 token 记到对应模型，Claude Code 接了 DeepSeek、Kimi 这类第三方模型的也算；Codex 按 token 累计值的增量，记到当时那一轮用的模型。和 token 总数一样，Claude 只算得到还留着的对话 |
 | 项目 | 对话所在文件夹的名字；Codex 桌面端没选项目的聊天（`~/Documents/Codex/` 下）合成一个“Codex 聊天” |
 
 几点要知道：
