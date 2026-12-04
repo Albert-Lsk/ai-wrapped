@@ -176,7 +176,7 @@ $("months").innerHTML = S.months.map(([m, v]) => `<div class="${m === S.best_mon
 T("streak", S.streak[0]); T("streakRange", `${S.streak[1]} 到 ${S.streak[2]}`); T("active", `全年 ${S.active_days} 天在线`);
 T("bm", `${S.best_month[0]} 月`); T("bmN", `一个月 ${f(S.best_month[1])} 条`);
 T("bday", S.busiest_day[0]); T("bdayN", `一天发了 ${S.busiest_day[1]} 条`);
-T("sessions", f(S.sessions)); T("sessSplit", `另外派给 Codex 的活 ${S.dispatched} 单`);
+T("sessions", f(S.sessions)); T("sessSplit", `另外派给 Codex 的活 ${f(S.dispatched)} 单`);
 T("tz1", S.tz_label); T("tz2", S.tz_label);
 T("peak", `${S.peak[0]} ${S.peak[1]} 点`); T("quiet", S.quiet);
 if (S.tagline) $("tagline").innerHTML = `${S.tagline}<br>`;
