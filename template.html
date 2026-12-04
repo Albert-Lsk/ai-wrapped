@@ -34,6 +34,9 @@ header .sub{display:flex;gap:14px;align-items:center;margin-top:14px;font-size:2
 .proj .r{font:700 22px "JetBrains Mono";opacity:.5}
 .proj .bar{height:14px;border-radius:7px;background:var(--orange)}
 .proj .c{font:700 22px "JetBrains Mono";text-align:right}
+.proj.sm{font-size:23px;gap:8px 14px}
+.agent{margin-top:6px}.agent+.agent{margin-top:26px}
+.agent .who{font-size:52px;font-weight:900;line-height:1.1;word-break:break-all}
 .heat{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,1fr);gap:4px;margin-top:6px}
 .heat i{display:block;width:100%;aspect-ratio:1;border-radius:4px;background:#1d241a}
 footer{display:flex;justify-content:space-between;align-items:center;margin-top:30px;font-size:22px;color:var(--muted)}
@@ -139,6 +142,7 @@ header .av{position:relative;flex:none}
         <div class="mono lab">切换模型</div>
         <div class="num" style="font-size:72px" id="model"></div>
         <div class="note" style="margin-top:4px">年度纠结奖</div>
+        <div class="note sub" id="effort"></div>
       </div>
       <div class="box" style="background:var(--denim);color:var(--paper);padding:24px 30px">
         <div class="mono lab">AI 一共吞吐的 token</div>
@@ -151,6 +155,17 @@ header .av{position:relative;flex:none}
   <div class="box" style="background:#262626;color:var(--paper);margin-top:22px">
     <div class="mono lab" style="color:var(--muted)">泡得最久的项目</div>
     <div class="proj" id="proj"></div>
+  </div>
+
+  <div class="grid" style="grid-template-columns:1.25fr 1fr;margin-top:22px">
+    <div class="box" style="background:#262626;color:var(--paper)">
+      <div class="mono lab" style="color:var(--muted)">用得最多的模型 · 按 token</div>
+      <div class="proj" id="models"></div>
+    </div>
+    <div class="box" style="background:var(--green)" id="agentBox">
+      <div class="mono lab">最勤快的子代理</div>
+      <div id="agents"></div>
+    </div>
   </div>
 
   <div style="margin-top:28px">
@@ -187,6 +202,15 @@ $("hours").innerHTML = S.hours.map(v => `<div class="${v === hmax ? "hi" : ""}" 
 T("quote", `“${S.catch[0]}”`); T("catch", `说了 ${S.catch[1]} 次`);
 $("chips").innerHTML = S.chips.map(([k, v]) => `<span class="pill" style="background:var(--ink);color:var(--paper);font-size:24px">“${k}” ${v}</span>`).join("");
 T("model", `${S.model_switch} 次`); T("tok", S.tok_total); T("tokSplit", S.tok_split);
+const E = S.effort, eff = [["Claude", E.claude], ["Codex", E.codex]].filter(x => x[1][0]);
+if (eff.length) $("effort").innerHTML = "最常开的推理档位<br>" + eff.map(([k, [lv, pc]]) => `${k} ${lv} ${pc}%`).join(" · ");
+const M = S.models, mtop = M.length ? M[0][1] : 1, yi = v => `${Math.round(v / 1e8).toLocaleString("en-US")} 亿`;
+$("models").classList.add("sm");
+$("models").innerHTML = M.map(([n, v], i) => `<span class="r">0${i + 1}</span><div><div style="margin-bottom:6px">${n}</div><div class="bar" style="width:${v / mtop * 100}%;background:var(--denim)"></div></div><span class="c">${yi(v)}</span>`).join("");
+const A = S.agents, ag = [];
+if (A.codex) ag.push(`<div class="agent"><div class="note sub" style="opacity:.75">Codex 子代理里出场最多</div><div class="who" style="${A.codex[0].length > 10 ? "font-size:36px" : ""}">${A.codex[0]}</div><div class="note">${A.codex[1]} 次 · 一共派了 ${f(A.codex_n)} 个</div></div>`);
+if (A.claude) ag.push(`<div class="agent"><div class="note sub" style="opacity:.75">Claude 派得最多的类型</div><div class="who" style="${A.claude[0].length > 10 ? "font-size:36px" : ""}">${A.claude[0]}</div><div class="note">${f(A.claude[1])} 次 · 一共派了 ${f(A.claude_n)} 个</div></div>`);
+if (ag.length) $("agents").innerHTML = ag.join(""); else $("agentBox").style.display = "none";
 const P = S.projects, pmax = P.length ? P[0][1] : 1;
 $("proj").innerHTML = P.map(([n, v], i) => `<span class="r">0${i + 1}</span><div><div style="margin-bottom:6px">${n}</div><div class="bar" style="width:${v / pmax * 100}%"></div></div><span class="c">${f(v)}</span>`).join("");
 T("heatRange", `${S.months[0][0]} 月 → ${S.months.at(-1)[0]} 月`); T("foot", `AI WRAPPED ${S.year}`);

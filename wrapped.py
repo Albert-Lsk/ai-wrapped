@@ -16,6 +16,7 @@ C = json.load(open(CFG))
 TZ = ZoneInfo(C["timezone"])
 AGENT_ORIGINS = {"codex_exec", "multica-agent-sdk"}  # 别的 agent 派给 Codex 的活，不算本人消息
 AGENT_SOURCES = {"subagent", "guardian_review", "agent_created_thread"}  # Codex 自己开的子代理、审查
+AGENT_LABELS = {"general-purpose": "通用代理", "fork": "分身 fork", "Explore": "搜索员 Explore", "Plan": "规划师 Plan"}  # Claude 内置子代理类型
 CHATS = f"{H}/Documents/Codex/"  # Codex 桌面端没选项目的聊天，每次一个 <日期>/<标题> 文件夹
 PUNCT = "？?！!。.~～ "
 IGNORE = {x.strip(PUNCT) for x in C.get("ignore_phrases", [])}  # 不上口头禅榜的短句
@@ -24,6 +25,20 @@ IGNORE = {x.strip(PUNCT) for x in C.get("ignore_phrases", [])}  # 不上口头�
 def name(p):
     if (p or "").startswith(CHATS): return "Codex 聊天"  # 合成一个项目，不然每次聊天各算一个
     return os.path.basename((p or H).rstrip("/")) or "~"
+
+
+def model_name(m):
+    """claude-haiku-4-5-20251001 → Claude Haiku 4.5；GPT 的名字本来就短，原样"""
+    if not m.startswith("claude-"): return m
+    w = [x for x in m.split("-")[1:] if not (x.isdigit() and len(x) == 8)]
+    return " ".join(["Claude", w[0].title()] + ([".".join(w[1:])] if w[1:] else []))
+
+
+def top_share(c):
+    """Counter → [最多的那个, 占比%]"""
+    if not c: return ["", 0]
+    k, v = c.most_common(1)[0]
+    return [k, round(v * 100 / sum(c.values()))]
 
 
 def codex_kind(meta):
@@ -97,12 +112,14 @@ def collect():
             if len(k) >= 2 and not k.isascii() and k not in IGNORE: phrases[k][txt] += 1
 
     cx_sessions = 0; dispatched = 0; cx_tokens = 0; skipped = 0; cx_switch = 0; sub_msgs = 0
+    model_tok = collections.Counter(); cx_eff = collections.Counter(); cl_eff = collections.Counter()
+    nicks = collections.Counter(); cl_agents = collections.Counter()
     y = C["year"]
     for f in pick_codex(glob.glob(f"{H}/.codex/sessions/{y}/**/rollout-*.jsonl*", recursive=True)
                         + glob.glob(f"{H}/.codex/archived_sessions/rollout-{y}-*.jsonl*")):
         src = read_lines(f)
         if src is None: skipped += 1; continue
-        kind = cwd = model = None; tok = 0; n = 0
+        kind = cwd = model = cur = None; tok = 0; n = 0
         for l in src:
             # ponytail: 子串预筛，跳过占绝大多数的模型回复行，几十 GB 时快很多
             if not any(k in l for k in ('"session_meta"', '"token_count"', '"item_completed"', '"turn_context"')): continue
@@ -110,14 +127,22 @@ def collect():
             except ValueError: continue
             p = d.get("payload", {}); ty = d.get("type")
             if ty == "session_meta":
-                if kind is None: kind, cwd = codex_kind(p), p.get("cwd")  # 分叉出来的会话后面还抄着父会话的 meta，只认第一条
-            elif ty == "turn_context" and kind == "user":
-                # Codex 的 /model 和桌面端选模型都不留命令记录，只能看每轮用的模型变没变
-                m = p.get("model")
-                if m and model and m != model: cx_switch += 1
-                model = m or model
+                if kind is None:  # 分叉出来的会话后面还抄着父会话的 meta，只认第一条
+                    kind, cwd = codex_kind(p), p.get("cwd")
+                    nick = p.get("agent_nickname") or (((p.get("source") or {}) if isinstance(p.get("source"), dict) else {})
+                                                        .get("subagent", {}).get("thread_spawn") or {}).get("agent_nickname")
+                    if kind == "subagent" and nick: nicks[nick] += 1
+            elif ty == "turn_context":
+                cur = p.get("model") or cur  # 之后的 token 记到这个模型头上
+                if kind == "user":
+                    if p.get("effort"): cx_eff[p["effort"]] += 1
+                    # Codex 的 /model 和桌面端选模型都不留命令记录，只能看每轮用的模型变没变
+                    if cur and model and cur != model: cx_switch += 1
+                    model = cur
             elif ty == "event_msg" and p.get("type") == "token_count" and p.get("info"):
-                tok = max(tok, (p["info"].get("total_token_usage") or {}).get("total_tokens", 0))
+                t = (p["info"].get("total_token_usage") or {}).get("total_tokens", 0)
+                if t > tok and cur: model_tok[cur] += t - tok  # 累计值的增量，按当时用的模型分
+                tok = max(tok, t)
             elif (ty == "event_msg" and p.get("type") == "item_completed"
                   and (p.get("item") or {}).get("type") == "UserMessage"):
                 if kind == "subagent": sub_msgs += 1
@@ -140,11 +165,19 @@ def collect():
             except ValueError: continue
             m = d.get("message") or {}; u = m.get("usage"); mid = m.get("id") or d.get("uuid")
             ts = d.get("timestamp") or ""
-            if not isinstance(u, dict) or mid in seen or not ts.startswith(str(C["year"])): continue
+            if not ts.startswith(str(C["year"])): continue
+            # 同一条回复的每个内容块各写一行，派子代理的 tool_use 可能不在第一行，所以去重前先数
+            for b in m.get("content") or []:
+                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task") and b.get("id") not in seen:
+                    seen.add(b.get("id")); cl_agents[(b.get("input") or {}).get("subagent_type") or "general-purpose"] += 1
+            if not isinstance(u, dict) or mid in seen: continue
             seen.add(mid); cl_first = min(cl_first or ts, ts)
-            cl_tokens += sum(u.get(k) or 0 for k in
-                             ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
-    return ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch, sub_msgs
+            n = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
+            cl_tokens += n
+            if m.get("model", "").startswith("claude-"): model_tok[m["model"]] += n
+            if d.get("effort") and "/subagents/" not in f: cl_eff[d["effort"]] += 1  # 只看主对话，子代理的档位不是你选的
+    return ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch, sub_msgs, \
+        dict(model_tok=model_tok, cx_eff=cx_eff, cl_eff=cl_eff, nicks=nicks, cl_agents=cl_agents)
 
 
 def demo_collect():
@@ -162,11 +195,14 @@ def demo_collect():
     phrases = collections.defaultdict(collections.Counter)
     for k, v in {"继续": 31, "可以": 22, "好的": 17, "开始吧": 12, "完成了吗？": 40, "再改改": 9}.items():
         phrases[k.strip(PUNCT)][k] = v
-    return ev, set(range(240)), collections.Counter({"/model": 66}), phrases, 410, 18, 9.1e9, 3.3e9, "", 24, 1830
+    return ev, set(range(240)), collections.Counter({"/model": 66}), phrases, 410, 18, 9.1e9, 3.3e9, "", 24, 1830, dict(
+        model_tok=collections.Counter({"gpt-5.5": 5.2e9, "claude-opus-5-5": 2.6e9, "gpt-5.4": 2.4e9, "gpt-5.4-mini": 1.5e9, "claude-sonnet-5-5": 0.7e9}),
+        cx_eff=collections.Counter({"medium": 300, "high": 120}), cl_eff=collections.Counter({"high": 900, "max": 200}),
+        nicks=collections.Counter({"Darwin": 21, "Newton": 17}), cl_agents=collections.Counter({"Explore": 64, "general-purpose": 40}))
 
 
 def stats(demo=False):
-    ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch, sub_msgs = demo_collect() if demo else collect()
+    ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch, sub_msgs, X = demo_collect() if demo else collect()
     if not ev: sys.exit(f"没找到 {C['year']} 年的 Claude Code / Codex 记录")
     ev.sort()
     daily = collections.Counter(e[0].date() for e in ev)
@@ -181,6 +217,7 @@ def stats(demo=False):
     proj = collections.Counter(e[2] for e in ev)
     yi = lambda n: f"{n / 1e8:,.0f} 亿"
     md = lambda d: f"{d.month}.{d.day}"
+    ca = X["cl_agents"].most_common(1)
     S = dict(
         year=C["year"], christmas=C.get("christmas", False), handle=C["handle"], tagline=C.get("tagline", ""), tz_label=C["tz_label"],
         avatar="file://" + os.path.join(R, C["avatar"]) if C.get("avatar") else "",
@@ -193,6 +230,11 @@ def stats(demo=False):
         catch=[max(phrases[top], key=phrases[top].get) if top else "", sum(phrases[top].values()) if top else 0],
         chips=[[k, sum(phrases[k].values())] for k in ranked[1:6]],
         model_switch=slash.get("/model", 0) + cx_switch,
+        effort=dict(claude=top_share(X["cl_eff"]), codex=top_share(X["cx_eff"])),
+        models=[[model_name(k), v] for k, v in X["model_tok"].most_common(5)],
+        agents=dict(codex=list(X["nicks"].most_common(1)[0]) if X["nicks"] else None,
+                    claude=[AGENT_LABELS.get(ca[0][0], ca[0][0]), ca[0][1]] if ca else None,
+                    codex_n=sum(X["nicks"].values()), claude_n=sum(X["cl_agents"].values())),
         tok_total=yi(cx_tokens + cl_tokens), tok_split=f"Codex {yi(cx_tokens)} + Claude {yi(cl_tokens)}",
         claude_tokens_since=(cl_first or "")[:10],
         projects=[[C["project_labels"].get(n, n), v] for n, v in proj.most_common() if n not in set(C.get("skip_projects", [])) | {name(H)}][:5],
@@ -241,6 +283,8 @@ def test():
     assert codex_kind({"originator": "codex_exec", "source": "exec"}) == "agent"
     assert codex_kind({"thread_source": "automation", "source": "vscode"}) == "automation"
     assert name(CHATS + "2026-11-20/some-title") == "Codex 聊天"
+    assert model_name("claude-haiku-4-5-20251001") == "Claude Haiku 4.5" and model_name("claude-opus-5") == "Claude Opus 5"
+    assert model_name("gpt-5.5") == "gpt-5.5" and top_share(collections.Counter(a=3, b=1)) == ["a", 75]
     assert hour_word(4) == "凌晨" and hour_word(12) == "中午" and hour_word(21) == "晚上"
     print("ok")
 
