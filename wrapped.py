@@ -5,7 +5,7 @@
       python3 wrapped.py --demo     用随机假数据出示例图（docs/demo.png），不读任何记录
       python3 wrapped.py --test     跑自检
 只读记录，不上传；网页只从 Google Fonts 加载字体。疑似 Key 的字符串会打码。"""
-import json, glob, collections, datetime, re, os, sys, subprocess, time
+import json, glob, collections, datetime, re, os, sys, subprocess, time, shutil
 from zoneinfo import ZoneInfo
 
 R = os.path.dirname(os.path.abspath(__file__))
@@ -41,6 +41,32 @@ def hour_word(h):
     return "凌晨" if h < 6 else "上午" if h < 12 else "中午" if h == 12 else "下午" if h < 18 else "晚上"
 
 
+def pick_codex(paths):
+    """同一会话可能同时有 .jsonl 和 .jsonl.zst，也可能 sessions 和 archived_sessions 各一份：只留一份，优先未压缩的"""
+    pick = {}
+    for f in sorted(paths):
+        if not f.endswith((".jsonl", ".jsonl.zst")): continue
+        k = os.path.basename(f).removesuffix(".zst")
+        if k not in pick or (pick[k].endswith(".zst") and not f.endswith(".zst")): pick[k] = f
+    return sorted(pick.values())
+
+
+def read_lines(f):
+    """逐行读会话；.zst 用 Python 3.14 自带的 zstd，没有就调 zstd 命令；都没有返回 None"""
+    if not f.endswith(".zst"): return open(f, errors="ignore")
+    try:
+        from compression import zstd
+        return zstd.open(f, "rt", errors="ignore")
+    except ImportError:
+        return zstd_cli(f) if shutil.which("zstd") else None
+
+
+def zstd_cli(f):
+    # 边解压边读，大会话解压后上 GB，不能整个读进内存
+    with subprocess.Popen(["zstd", "-dcq", f], stdout=subprocess.PIPE, text=True, errors="ignore") as p:
+        yield from p.stdout
+
+
 def collect():
     y0 = datetime.datetime(C["year"], 1, 1, tzinfo=TZ); y1 = y0.replace(year=C["year"] + 1)
     ev = []; cl_sessions = set(); slash = collections.Counter()
@@ -58,10 +84,16 @@ def collect():
             k = txt.strip(PUNCT)
             if len(k) >= 2 and not k.isascii() and k not in IGNORE: phrases[k][txt] += 1
 
-    cx_sessions = 0; dispatched = 0; cx_tokens = 0
-    for f in glob.glob(f"{H}/.codex/sessions/{C['year']}/*/*/*.jsonl"):
+    cx_sessions = 0; dispatched = 0; cx_tokens = 0; skipped = 0
+    y = C["year"]
+    for f in pick_codex(glob.glob(f"{H}/.codex/sessions/{y}/**/rollout-*.jsonl*", recursive=True)
+                        + glob.glob(f"{H}/.codex/archived_sessions/rollout-{y}-*.jsonl*")):
+        src = read_lines(f)
+        if src is None: skipped += 1; continue
         orig = cwd = None; tok = 0
-        for l in open(f, errors="ignore"):
+        for l in src:
+            # ponytail: 子串预筛，跳过占绝大多数的模型回复行，几十 GB 时快很多
+            if '"session_meta"' not in l and '"token_count"' not in l and '"item_completed"' not in l: continue
             try: d = json.loads(l)
             except ValueError: continue
             p = d.get("payload", {}); ty = d.get("type")
@@ -75,6 +107,7 @@ def collect():
         if orig in AGENT_ORIGINS: dispatched += 1
         else: cx_sessions += 1
         cx_tokens += tok
+    if skipped: print(f"跳过了 {skipped} 个压缩的 Codex 会话：装 zstd（brew install zstd）或用 Python 3.14 以上就能读", file=sys.stderr)
 
     # Claude token：同一条消息流式会写多次，按 id 去重；Claude 会自动清理旧对话，所以只算得到还留着的
     cl_tokens = 0; seen = set(); cl_first = None
@@ -160,7 +193,6 @@ await page.waitForTimeout(500);
 console.log(await page.screenshot({{ path: {json.dumps(png)} }}));
 await task.finish({{ keep: [] }});
 """
-    import shutil
     if shutil.which("ego-browser"):
         subprocess.run(["ego-browser", "nodejs"], input=js, text=True, check=True); return
     try: from playwright.sync_api import sync_playwright
@@ -181,6 +213,7 @@ def test():
         (3, D(2026, 1, 4), D(2026, 1, 6))
     h = [5] * 24; h[23] = h[0] = h[1] = 0
     assert quiet_window(h) == 23
+    assert pick_codex(["a/x.jsonl.zst", "b/x.jsonl", "a/y.jsonl.zst", "b/y.jsonl.zst", "a/.DS_Store"]) == ["a/y.jsonl.zst", "b/x.jsonl"]
     assert hour_word(4) == "凌晨" and hour_word(12) == "中午" and hour_word(21) == "晚上"
     print("ok")
 

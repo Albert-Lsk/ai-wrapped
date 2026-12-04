@@ -22,7 +22,7 @@
 
 ## 用法
 
-需要 Python 3.9 以上，不用装第三方库。
+需要 Python 3.9 以上，不用装第三方库。Codex 的旧会话是 zstd 压缩的，Python 3.14 以上自带解压；更低的版本要有 `zstd` 命令（macOS：`brew install zstd`），没有的话会跳过这些会话并提示。
 
 ```bash
 git clone https://github.com/Albert-Lsk/ai-wrapped.git && cd ai-wrapped
@@ -84,7 +84,7 @@ python3 wrapped.py --test      # 自检
 | 数据 | 来源 |
 |---|---|
 | Claude 消息 | `~/.claude/history.jsonl`（你在 Claude Code 里输入的每一条） |
-| Codex 消息 | `~/.codex/sessions/<年>/**/*.jsonl` 里你发的消息；`codex exec` 这类由别的 agent 发起的会话只计入“派给 Codex 的活” |
+| Codex 消息 | `~/.codex/sessions/<年>/` 和 `~/.codex/archived_sessions/` 里你发的消息，包括 Codex 自动压缩成 `.jsonl.zst` 的旧会话和你归档的会话；同一个会话只算一次。`codex exec` 这类由别的 agent 发起的会话只计入“派给 Codex 的活” |
 | token | Codex 取每个会话最后一次的累计用量；Claude 取对话记录里每条回复的 usage，按消息 id 去重。两边都包含缓存的重复读取，所以数字会很大 |
 | 项目 | 对话所在文件夹的名字 |
 

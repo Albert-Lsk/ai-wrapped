@@ -6,3 +6,4 @@ index.html
 assets/
 .DS_Store
 docs/demo.html
+__pycache__/
