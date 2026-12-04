@@ -145,6 +145,7 @@ header .av{position:relative;flex:none}
         <div class="mono lab">AI 一共吞吐的 token</div>
         <div class="num" style="font-size:72px" id="tok"></div>
         <div class="note" style="margin-top:4px" id="tokSplit"></div>
+        <div class="note sub" id="tokTools"></div>
       </div>
     </div>
   </div>
@@ -165,7 +166,7 @@ header .av{position:relative;flex:none}
   </div>
 
   <footer>
-    <span>本机 Claude Code / Codex 记录 · <span id="tz2"></span>时间</span>
+    <span>本机 AI 编程工具记录 · <span id="tz2"></span>时间</span>
     <b><svg class="tree" viewBox="0 0 30 36"><path d="M15 2 L27 26 H3Z" fill="#3fa35b"/><path d="M15 10 L24 28 H6Z" fill="#2e8a49"/><rect x="12" y="28" width="6" height="7" fill="#8a5a2b"/><circle cx="15" cy="3" r="3" fill="#ffd23f"/></svg><span id="foot"></span></b>
   </footer>
 </div>
@@ -193,6 +194,7 @@ $("hours").innerHTML = S.hours.map(v => `<div class="${v === hmax ? "hi" : ""}" 
 T("quote", `“${S.catch[0]}”`); T("catch", `说了 ${S.catch[1]} 次`);
 $("chips").innerHTML = S.chips.map(([k, v]) => `<span class="pill" style="background:var(--ink);color:var(--paper);font-size:24px">“${k}” ${v}</span>`).join("");
 T("model", `${S.model_switch} 次`); T("tok", S.tok_total); T("tokSplit", S.tok_split);
+if (S.tok_tools.length) $("tokTools").innerHTML = `其他 ${S.tools_n} 个工具 ${S.tok_other}：<br>` + S.tok_tools.map(([k, v]) => `<span style="white-space:nowrap">${k} ${v}</span>`).join(" · ");
 const E = S.effort, eff = [["Claude", E.claude], ["Codex", E.codex]].filter(x => x[1][0]);
 if (eff.length) $("effort").innerHTML = "最常开的推理档位<br>" + eff.map(([k, [lv, pc]]) => `${k} ${lv} ${pc}%`).join(" · ");
 const M = S.models, mtop = M.length ? M[0][1] : 1, yi = v => `${Math.round(v / 1e8).toLocaleString("en-US")} 亿`;

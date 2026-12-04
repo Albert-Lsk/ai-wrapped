@@ -6,6 +6,7 @@
       python3 wrapped.py --test     跑自检
 只读记录，不上传；网页只从 Google Fonts 加载字体。疑似 Key 的字符串会打码。"""
 import json, glob, collections, datetime, re, os, sys, subprocess, time, shutil
+import readers  # DSH、OpenCode、Kimi 这些其他工具的 token
 from zoneinfo import ZoneInfo
 
 R = os.path.dirname(os.path.abspath(__file__))
@@ -192,12 +193,18 @@ def demo_collect():
     for k, v in {"继续": 31, "可以": 22, "好的": 17, "开始吧": 12, "完成了吗？": 40, "再改改": 9}.items():
         phrases[k.strip(PUNCT)][k] = v
     return ev, set(range(240)), collections.Counter({"/model": 66}), phrases, 410, 18, 9.1e9, 3.3e9, "", 24, 1830, dict(
+        tools={"OpenCode": collections.Counter({"deepseek-v4-pro": 1.9e9}), "Kimi": collections.Counter({"k3": 0.8e9}),
+               "Gemini CLI": collections.Counter({"gemini-3.8-flash": 0.4e9})},
         model_tok=collections.Counter({"gpt-5.5": 5.2e9, "claude-opus-5-5": 2.6e9, "gpt-5.4": 2.4e9, "gpt-5.4-mini": 1.5e9, "claude-sonnet-5-5": 0.7e9}),
         cx_eff=collections.Counter({"medium": 300, "high": 120}), cl_eff=collections.Counter({"high": 900, "max": 200}))
 
 
 def stats(demo=False):
     ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch, sub_msgs, X = demo_collect() if demo else collect()
+    y0 = datetime.datetime(C["year"], 1, 1, tzinfo=TZ)
+    tools = X["tools"] if demo else readers.read_all(H, y0, y0.replace(year=C["year"] + 1))  # {工具: Counter{模型: token}}
+    tool_tok = collections.Counter({k: sum(c.values()) for k, c in tools.items()}); ot = sum(tool_tok.values())
+    all_models = readers.merge_models(sum(tools.values(), X["model_tok"]))
     if not ev: sys.exit(f"没找到 {C['year']} 年的 Claude Code / Codex 记录")
     ev.sort()
     daily = collections.Counter(e[0].date() for e in ev)
@@ -225,8 +232,10 @@ def stats(demo=False):
         chips=[[k, sum(phrases[k].values())] for k in ranked[1:6]],
         model_switch=slash.get("/model", 0) + cx_switch,
         effort=dict(claude=top_share(X["cl_eff"]), codex=top_share(X["cx_eff"])),
-        models=[[model_name(k), v] for k, v in X["model_tok"].most_common(5)],
-        tok_total=yi(cx_tokens + cl_tokens), tok_split=f"Codex {yi(cx_tokens)} + Claude {yi(cl_tokens)}",
+        models=[[model_name(k), v] for k, v in all_models.most_common(5)],
+        tok_total=yi(cx_tokens + cl_tokens + ot),
+        tok_split=f"Codex {yi(cx_tokens)} · Claude {yi(cl_tokens)}", tok_other=yi(ot),
+        tok_tools=[[k, yi(v)] for k, v in tool_tok.most_common(3)], tools_n=len(tools),
         claude_tokens_since=(cl_first or "")[:10],
         projects=[[C["project_labels"].get(n, n), v] for n, v in proj.most_common() if n not in set(C.get("skip_projects", [])) | {name(H)}][:5],
         daily={str(k): v for k, v in daily.items()},
@@ -275,6 +284,7 @@ def test():
     assert codex_kind({"thread_source": "automation", "source": "vscode"}) == "automation"
     assert name(CHATS + "2026-11-20/some-title") == "Codex 聊天"
     assert model_name("claude-haiku-4-5-20251001") == "Claude Haiku 4.5" and model_name("claude-opus-5") == "Claude Opus 5"
+    assert readers.merge_models(collections.Counter({"deepseek/DeepSeek-V4": 1, "deepseek-v4": 3})) == {"deepseek-v4": 4}
     assert model_name("gpt-5.5") == "gpt-5.5" and model_name("deepseek-v4-flash") == "deepseek-v4-flash" and top_share(collections.Counter(a=3, b=1)) == ["a", 75]
     assert hour_word(4) == "凌晨" and hour_word(12) == "中午" and hour_word(21) == "晚上"
     print("ok")

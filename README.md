@@ -15,8 +15,8 @@
 - 开过多少对话，别的 agent、子代理、定时任务派给 Codex 的活单独计数
 - 最常出没的时间、一天里最安静的三个小时
 - 年度口头禅和其他高频短句
-- 切换模型次数、最常开的推理档位、一共吞吐多少 token
-- 用得最多的五个模型（按 token，Claude 和 Codex 放一起排）
+- 切换模型次数、最常开的推理档位、一共吞吐多少 token（包括本机其他 AI 编程工具，见下表）
+- 用得最多的五个模型（按 token，所有工具放一起排）
 - 泡得最久的五个项目
 - 每天消息数的热力图
 - 可选的圣诞装饰：彩灯、圣诞帽、飘雪、积雪、礼物盒
@@ -90,7 +90,29 @@ python3 wrapped.py --test      # 自检
 | 切换模型 | Claude 数你输入 `/model` 的次数；Codex 不留这条命令，数的是同一个会话里模型前后变了几次（终端 `/model` 和桌面端选模型都算） |
 | 推理档位 | Claude 取主对话每条回复记录的档位，子代理的不算；Codex 取你自己开的会话里每一轮的档位 |
 | 模型用量 | Claude 按每条回复的 token 记到对应模型，Claude Code 接了 DeepSeek、Kimi 这类第三方模型的也算；Codex 按 token 累计值的增量，记到当时那一轮用的模型。和 token 总数一样，Claude 只算得到还留着的对话 |
+| 其他工具的 token | 见下面“其他工具” |
 | 项目 | 对话所在文件夹的名字；Codex 桌面端没选项目的聊天（`~/Documents/Codex/` 下）合成一个“Codex 聊天” |
+
+### 其他工具
+
+消息数、作息、口头禅这些只看 Claude Code 和 Codex；token 和模型排行还会读下面这些工具留在本机的记录，没装的自动跳过：
+
+| 工具 | 读哪里 |
+|---|---|
+| DSH | `~/.dsh/sessions/` |
+| Command Code | `~/.commandcode/projects/`、`session-backups/` |
+| ZCode | `~/.zcode/cli/db/db.sqlite` |
+| Pi | `~/.pi/agent/sessions/`、`~/.multica/pi-sessions/` |
+| OMP | `~/.omp/agent/sessions/` |
+| OpenClaw | `~/.openclaw/agents/*/sessions/` |
+| OpenCode | `~/.local/share/opencode/opencode.db` |
+| MiMo Code | `~/.local/share/mimocode/mimocode.db`（只算小米自己的模型，里面镜像的 Claude Code 记录不重复算） |
+| Kimi | `~/.kimi/sessions/`、`~/.kimi-code/sessions/` |
+| Gemini CLI | `~/.gemini/tmp/*/chats/` |
+| Antigravity | `~/.gemini/antigravity*/brain/` |
+| WorkBuddy / CodeBuddy | `~/.workbuddy/projects/`、`~/.codebuddy/projects/` |
+
+读不到的：Cursor 的用量只在它的云端，要登录才能拿；Grok CLI、Qwen Code、Factory Droid 本机不留用量记录。数据库都是只读打开，不改任何文件。各家的记录格式随版本会变，读某个工具出错时会跳过它并提示，不影响别的。
 
 几点要知道：
 
