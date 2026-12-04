@@ -69,6 +69,11 @@ def _query(db, sql):
     except (sqlite3.Error, OSError): return []
 
 
+def _day(t, y0):
+    # 按卡片的时区记到哪一天，用来找“第一次用 token 的那天”
+    return t.astimezone(y0.tzinfo).date()
+
+
 def merge_models(c):
     """deepseek/deepseek-v4.1-flash、DeepSeek-V4.1-Flash 是同一个模型：去掉厂商前缀、不分大小写合并，名字用用量最大的写法"""
     groups = collections.defaultdict(collections.Counter)
@@ -92,7 +97,7 @@ def read_dsh(H, y0, y1):
             if not isinstance(u, dict) or t is None or not y0 <= t < y1 or (mid and mid in seen): continue
             if mid: seen.add(mid)
             n = sum(_n(u.get(k)) for k in ("inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens", "reasoningTokens"))
-            if n: out[(msg.get("source") or {}).get("model") or data.get("model") or "unknown"] += n
+            if n: out[(msg.get("source") or {}).get("model") or data.get("model") or "unknown", _day(t, y0)] += n
     return out
 
 
@@ -107,7 +112,7 @@ def read_commandcode(H, y0, y1):
         if e.get("type") != "message" or not isinstance(u, dict) or t is None or not y0 <= t < y1 or k in seen: continue
         seen.add(k)
         n = max(_n(u.get("inputTokens")), _n(u.get("cacheReadTokens")) + _n(u.get("cacheWriteTokens"))) + _n(u.get("outputTokens"))
-        if n: out[e.get("model") or "unknown"] += n
+        if n: out[e.get("model") or "unknown", _day(t, y0)] += n
     return out
 
 
@@ -123,7 +128,7 @@ def _pi_style(files, y0, y1):
         if not d.get("id") or k in seen or t is None or not y0 <= t < y1: continue
         seen.add(k)
         n = _n(u.get("totalTokens")) or sum(_n(u.get(x)) for x in ("input", "output", "cacheRead", "cacheWrite"))
-        if n: c[m.get("model") or "unknown"] += n
+        if n: c[m.get("model") or "unknown", _day(t, y0)] += n
     return c
 
 
@@ -174,7 +179,7 @@ def read_kimi(H, y0, y1):
                 if not isinstance(u, dict) or t is None or not y0 <= t < y1 or any(i in seen for i in ids): continue
                 seen.update(ids)
                 n = sum(_n(u.get(k)) for k in keys)
-                if n: out[model] += n
+                if n: out[model, _day(t, y0)] += n
     return out
 
 
@@ -206,7 +211,7 @@ def _oc_total(tk):
 def read_opencode(H, y0, y1):
     c = collections.Counter()
     for t, model, _, tk in _opencode_rows(f"{H}/.local/share/opencode/opencode.db"):
-        if y0 <= t < y1: c[model] += _oc_total(tk)
+        if y0 <= t < y1: c[model, _day(t, y0)] += _oc_total(tk)
     return c
 
 
@@ -214,7 +219,7 @@ def read_mimo(H, y0, y1):
     # MiMo Code 的库里还镜像了 Claude Code 的历史（厂商 anthropic），那些从 ~/.claude 已经算过，只取小米自己的
     c = collections.Counter()
     for t, model, prov, tk in _opencode_rows(f"{H}/.local/share/mimocode/mimocode.db"):
-        if prov in ("xiaomi", "mimo") and y0 <= t < y1: c[model] += _oc_total(tk)
+        if prov in ("xiaomi", "mimo") and y0 <= t < y1: c[model, _day(t, y0)] += _oc_total(tk)
     return c
 
 
@@ -226,10 +231,10 @@ def read_zcode(H, y0, y1):
     start = _ts(min((r[0] for r in native), default=None)) or datetime.datetime.max.replace(tzinfo=UTC)
     c = collections.Counter()
     for t, model, _, tk in _opencode_rows(db):
-        if t < start and y0 <= t < y1: c[model] += _n(tk.get("input")) + _n(tk.get("output"))
+        if t < start and y0 <= t < y1: c[model, _day(t, y0)] += _n(tk.get("input")) + _n(tk.get("output"))
     for ms, model, n in native:
         t = _ts(ms)
-        if t and y0 <= t < y1: c[model] += _n(n)
+        if t and y0 <= t < y1: c[model, _day(t, y0)] += _n(n)
     return c
 
 
@@ -242,7 +247,7 @@ def read_gemini(H, y0, y1):
     c = collections.Counter()
     for d in msgs.values():
         t = _ts(d["timestamp"]); tk = d["tokens"]
-        if t and y0 <= t < y1: c[d.get("model") or "unknown"] += _n(tk.get("total")) or sum(_n(tk.get(k)) for k in ("input", "output", "thoughts", "tool"))
+        if t and y0 <= t < y1: c[d.get("model") or "unknown", _day(t, y0)] += _n(tk.get("total")) or sum(_n(tk.get(k)) for k in ("input", "output", "thoughts", "tool"))
     return c
 
 
@@ -260,7 +265,7 @@ def read_antigravity(H, y0, y1):
             key = (sid, d.get("step_index")); t = _ts(d.get("created_at"))
             if key in seen or t is None: continue
             seen.add(key)
-            if y0 <= t < y1: c[model] += sum(_n(d.get(k)) for k in ("input_tokens", "cache_read_tokens", "output_tokens"))
+            if y0 <= t < y1: c[model, _day(t, y0)] += sum(_n(d.get(k)) for k in ("input_tokens", "cache_read_tokens", "output_tokens"))
     return c
 
 
@@ -276,7 +281,7 @@ def _buddy(homes, y0, y1):
             if not k or k in seen or t is None or not y0 <= t < y1: continue
             seen.add(k)
             n = _n(u.get("prompt_tokens")) + _n(u.get("completion_tokens"))
-            if n: c[p.get("model") or p.get("requestModelId") or d.get("model") or "auto"] += n
+            if n: c[p.get("model") or p.get("requestModelId") or d.get("model") or "auto", _day(t, y0)] += n
     return c
 
 
@@ -292,11 +297,14 @@ READERS = {"DSH": read_dsh, "Command Code": read_commandcode, "ZCode": read_zcod
 
 
 def read_all(H, y0, y1):
-    """→ {工具名: Counter{模型: token}}，只留有用量的；某个工具读崩了就跳过它，不影响别的"""
-    out = {}
+    """→ ({工具名: Counter{模型: token}}, Counter{日期: token})，只留有用量的；某个工具读崩了就跳过它，不影响别的"""
+    out = {}; days = collections.Counter()
     for name, fn in READERS.items():
-        try: c = merge_models(fn(H, y0, y1))
+        try: raw = fn(H, y0, y1)  # 键是 (模型, 日期)
         except Exception as e:  # ponytail: 第三方格式随时会变，坏一个不该拖垮整张卡
             print(f"读 {name} 出错，跳过：{e}", file=__import__("sys").stderr); continue
+        models = collections.Counter()
+        for (m, d), v in raw.items(): models[m] += v; days[d] += v
+        c = merge_models(models)
         if c: out[name] = c
-    return out
+    return out, days

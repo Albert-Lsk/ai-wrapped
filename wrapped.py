@@ -112,6 +112,7 @@ def collect():
             if len(k) >= 2 and not k.isascii() and k not in IGNORE: phrases[k][txt] += 1
 
     cx_sessions = 0; dispatched = 0; cx_tokens = 0; skipped = 0; cx_switch = 0; sub_msgs = 0
+    tok_days = collections.Counter()  # 哪天用了多少 token，用来定卡片从哪天算起
     tok_seen = set()  # 老版本分叉的子代理会原样抄一份父会话的 token 记录，一模一样的只算一次
     model_tok = collections.Counter(); cx_eff = collections.Counter(); cl_eff = collections.Counter()
     y = C["year"]
@@ -144,6 +145,7 @@ def collect():
                 add = 0 if key in tok_seen else lu.get("total_tokens", 0) if last is None else max(0, t - last)
                 tok_seen.add(key); last = max(last or 0, t); tok += add
                 if cur: model_tok[cur] += add  # 按当时用的模型分
+                if add: tok_days[datetime.datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).astimezone(TZ).date()] += add
             elif (ty == "event_msg" and p.get("type") == "item_completed"
                   and (p.get("item") or {}).get("type") == "UserMessage"):
                 if kind == "subagent": sub_msgs += 1
@@ -170,11 +172,12 @@ def collect():
             seen.add(mid); cl_first = min(cl_first or ts, ts)
             n = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
             cl_tokens += n
+            if n: tok_days[datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(TZ).date()] += n
             # Claude Code 接 DeepSeek、Kimi 这类第三方模型时，这里记的就是那个模型的名字，一起排
             if m.get("model") and m["model"] != "<synthetic>": model_tok[m["model"].split("[")[0]] += n
             if d.get("effort") and "/subagents/" not in f: cl_eff[d["effort"]] += 1  # 只看主对话，子代理的档位不是你选的
     return ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch, sub_msgs, \
-        dict(model_tok=model_tok, cx_eff=cx_eff, cl_eff=cl_eff)
+        dict(model_tok=model_tok, cx_eff=cx_eff, cl_eff=cl_eff, tok_days=tok_days)
 
 
 def demo_collect():
@@ -196,17 +199,21 @@ def demo_collect():
         tools={"OpenCode": collections.Counter({"deepseek-v4-pro": 1.9e9}), "Kimi": collections.Counter({"k3": 0.8e9}),
                "Gemini CLI": collections.Counter({"gemini-3.8-flash": 0.4e9})},
         model_tok=collections.Counter({"gpt-5.5": 5.2e9, "claude-opus-5-5": 2.6e9, "gpt-5.4": 2.4e9, "gpt-5.4-mini": 1.5e9, "claude-sonnet-5-5": 0.7e9}),
-        cx_eff=collections.Counter({"medium": 300, "high": 120}), cl_eff=collections.Counter({"high": 900, "max": 200}))
+        cx_eff=collections.Counter({"medium": 300, "high": 120}), cl_eff=collections.Counter({"high": 900, "max": 200}),
+        tok_days=collections.Counter({datetime.date(C["year"], 2, 10): 5e7}))  # 2 月就开始用别的工具了，比第一条消息早
 
 
 def stats(demo=False):
     ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch, sub_msgs, X = demo_collect() if demo else collect()
     y0 = datetime.datetime(C["year"], 1, 1, tzinfo=TZ)
-    tools = X["tools"] if demo else readers.read_all(H, y0, y0.replace(year=C["year"] + 1))  # {工具: Counter{模型: token}}
+    tools, other_days = (X["tools"], collections.Counter()) if demo else readers.read_all(H, y0, y0.replace(year=C["year"] + 1))
+    tok_days = [d for d in X["tok_days"] + other_days if d.year == C["year"]]
     tool_tok = collections.Counter({k: sum(c.values()) for k, c in tools.items()}); ot = sum(tool_tok.values())
     all_models = readers.merge_models(sum(tools.values(), X["model_tok"]))
     if not ev: sys.exit(f"没找到 {C['year']} 年的 Claude Code / Codex 记录")
     ev.sort()
+    # 卡片从第一次用 token 或第一次发消息（哪个早算哪个）算起，到最后一次为止
+    first = min([ev[0][0].date()] + tok_days); last = max([ev[-1][0].date()] + tok_days)
     daily = collections.Counter(e[0].date() for e in ev)
     streak = longest_streak(sorted(daily))
     months = collections.Counter(e[0].month for e in ev)
@@ -222,9 +229,9 @@ def stats(demo=False):
     S = dict(
         year=C["year"], christmas=C.get("christmas", False), handle=C["handle"], tagline=C.get("tagline", ""), tz_label=C["tz_label"],
         avatar="file://" + os.path.join(R, C["avatar"]) if C.get("avatar") else "",
-        range=[str(ev[0][0].date()), str(ev[-1][0].date())], range_label=f"{md(ev[0][0])} – {md(ev[-1][0])}",
+        range=[str(first), str(last)], range_label=f"{md(first)} – {md(last)}",
         prompts=len(ev), claude=sum(1 for e in ev if e[1] == "claude"), codex=sum(1 for e in ev if e[1] == "codex"),
-        months=[[m, months[m]] for m in sorted(months)], best_month=[bm, months[bm]],
+        months=[[m, months[m]] for m in range(first.month, last.month + 1)], best_month=[bm, months[bm]],
         streak=[streak[0], md(streak[1]), md(streak[2])], active_days=len(daily),
         busiest_day=[md(bd), daily[bd]], sessions=len(cl_sessions) + cx_sessions, dispatched=dispatched, sub_msgs=sub_msgs,
         hours=hours, peak=[hour_word(peak), peak], quiet=f"{q}–{(q + 2) % 24} 点",
