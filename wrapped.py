@@ -28,9 +28,9 @@ def name(p):
 
 def codex_kind(meta):
     """按会话的第一条 session_meta 判断谁开的：user 本人；automation 定时任务，第一条是任务提示词，
-    后面的才是本人追问；agent 别的 agent 或 Codex 子代理，消息都不是本人发的"""
-    if (meta.get("originator") in AGENT_ORIGINS or meta.get("thread_source") in AGENT_SOURCES
-            or "subagent" in json.dumps(meta.get("source"))): return "agent"
+    后面的才是本人追问；subagent Codex 自己开的子代理；agent 别的 agent。后两种消息都不是本人发的"""
+    if meta.get("thread_source") in AGENT_SOURCES or "subagent" in json.dumps(meta.get("source")): return "subagent"
+    if meta.get("originator") in AGENT_ORIGINS: return "agent"
     return "automation" if meta.get("thread_source") == "automation" else "user"
 
 
@@ -96,7 +96,7 @@ def collect():
             k = txt.strip(PUNCT)
             if len(k) >= 2 and not k.isascii() and k not in IGNORE: phrases[k][txt] += 1
 
-    cx_sessions = 0; dispatched = 0; cx_tokens = 0; skipped = 0; cx_switch = 0
+    cx_sessions = 0; dispatched = 0; cx_tokens = 0; skipped = 0; cx_switch = 0; sub_msgs = 0
     y = C["year"]
     for f in pick_codex(glob.glob(f"{H}/.codex/sessions/{y}/**/rollout-*.jsonl*", recursive=True)
                         + glob.glob(f"{H}/.codex/archived_sessions/rollout-{y}-*.jsonl*")):
@@ -119,12 +119,14 @@ def collect():
             elif ty == "event_msg" and p.get("type") == "token_count" and p.get("info"):
                 tok = max(tok, (p["info"].get("total_token_usage") or {}).get("total_tokens", 0))
             elif (ty == "event_msg" and p.get("type") == "item_completed"
-                  and (p.get("item") or {}).get("type") == "UserMessage" and kind != "agent"):
+                  and (p.get("item") or {}).get("type") == "UserMessage"):
+                if kind == "subagent": sub_msgs += 1
+                if kind in ("agent", "subagent"): continue
                 n += 1
                 if kind == "automation" and n == 1: continue
                 t = datetime.datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).astimezone(TZ)
                 ev.append((t, "codex", name(cwd)))
-        if kind in ("agent", "automation"): dispatched += 1
+        if kind in ("agent", "subagent", "automation"): dispatched += 1
         else: cx_sessions += 1
         cx_tokens += tok
     if skipped: print(f"跳过了 {skipped} 个压缩的 Codex 会话：装 zstd（brew install zstd）或用 Python 3.14 以上就能读", file=sys.stderr)
@@ -142,7 +144,7 @@ def collect():
             seen.add(mid); cl_first = min(cl_first or ts, ts)
             cl_tokens += sum(u.get(k) or 0 for k in
                              ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
-    return ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch
+    return ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch, sub_msgs
 
 
 def demo_collect():
@@ -160,11 +162,11 @@ def demo_collect():
     phrases = collections.defaultdict(collections.Counter)
     for k, v in {"继续": 31, "可以": 22, "好的": 17, "开始吧": 12, "完成了吗？": 40, "再改改": 9}.items():
         phrases[k.strip(PUNCT)][k] = v
-    return ev, set(range(240)), collections.Counter({"/model": 66}), phrases, 410, 18, 9.1e9, 3.3e9, "", 24
+    return ev, set(range(240)), collections.Counter({"/model": 66}), phrases, 410, 18, 9.1e9, 3.3e9, "", 24, 1830
 
 
 def stats(demo=False):
-    ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch = demo_collect() if demo else collect()
+    ev, cl_sessions, slash, phrases, cx_sessions, dispatched, cx_tokens, cl_tokens, cl_first, cx_switch, sub_msgs = demo_collect() if demo else collect()
     if not ev: sys.exit(f"没找到 {C['year']} 年的 Claude Code / Codex 记录")
     ev.sort()
     daily = collections.Counter(e[0].date() for e in ev)
@@ -186,7 +188,7 @@ def stats(demo=False):
         prompts=len(ev), claude=sum(1 for e in ev if e[1] == "claude"), codex=sum(1 for e in ev if e[1] == "codex"),
         months=[[m, months[m]] for m in sorted(months)], best_month=[bm, months[bm]],
         streak=[streak[0], md(streak[1]), md(streak[2])], active_days=len(daily),
-        busiest_day=[md(bd), daily[bd]], sessions=len(cl_sessions) + cx_sessions, dispatched=dispatched,
+        busiest_day=[md(bd), daily[bd]], sessions=len(cl_sessions) + cx_sessions, dispatched=dispatched, sub_msgs=sub_msgs,
         hours=hours, peak=[hour_word(peak), peak], quiet=f"{q}–{(q + 2) % 24} 点",
         catch=[max(phrases[top], key=phrases[top].get) if top else "", sum(phrases[top].values()) if top else 0],
         chips=[[k, sum(phrases[k].values())] for k in ranked[1:6]],
@@ -235,7 +237,7 @@ def test():
     assert quiet_window(h) == 23
     assert pick_codex(["a/x.jsonl.zst", "b/x.jsonl", "a/y.jsonl.zst", "b/y.jsonl.zst", "a/.DS_Store"]) == ["a/y.jsonl.zst", "b/x.jsonl"]
     assert codex_kind({"originator": "Codex Desktop", "thread_source": "user", "source": "vscode"}) == "user"
-    assert codex_kind({"originator": "Codex Desktop", "source": {"subagent": {"other": "guardian"}}}) == "agent"
+    assert codex_kind({"originator": "Codex Desktop", "source": {"subagent": {"other": "guardian"}}}) == "subagent"
     assert codex_kind({"originator": "codex_exec", "source": "exec"}) == "agent"
     assert codex_kind({"thread_source": "automation", "source": "vscode"}) == "automation"
     assert name(CHATS + "2026-11-20/some-title") == "Codex 聊天"

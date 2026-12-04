@@ -20,6 +20,7 @@ header .sub{display:flex;gap:14px;align-items:center;margin-top:14px;font-size:2
 .box{border-radius:30px;padding:30px 32px;color:var(--ink);position:relative;overflow:hidden}
 .box .lab{margin-bottom:14px}
 .box .note{font-size:24px;font-weight:600;margin-top:10px;line-height:1.35}
+.box .note.sub{font-size:19px;opacity:.7;margin-top:4px}
 .bars{display:flex;align-items:flex-end;gap:8px;height:120px;margin-top:20px}
 .bars div{flex:1;background:rgba(0,0,0,.28);border-radius:6px 6px 0 0;position:relative}
 .bars div.hi{background:var(--ink)}
@@ -171,6 +172,7 @@ if (S.avatar) $("avatar").src = S.avatar;
 else $("avatar").outerHTML = `<div style="width:200px;height:200px;border-radius:28px;background:var(--orange);color:var(--ink);display:flex;align-items:center;justify-content:center;font:110px 'Archivo Black'">${(S.handle.replace(/^@/, "")[0] || "?").toUpperCase()}</div>`;
 T("title", `我的 ${S.year}`); T("handle", S.handle); T("range", S.range_label);
 T("prompts", f(S.prompts)); T("split", `Claude ${f(S.claude)} 条 · Codex ${f(S.codex)} 条`);
+if (S.sub_msgs) $("split").insertAdjacentHTML("afterend", `<div class="note sub">另有 ${f(S.sub_msgs)} 条是 Codex 子代理发的，没算进来</div>`);
 const mmax = Math.max(...S.months.map(x => x[1]));
 $("months").innerHTML = S.months.map(([m, v]) => `<div class="${m === S.best_month[0] ? "hi" : ""}" style="height:${v / mmax * 100}%"><span>${m}</span></div>`).join("");
 T("streak", S.streak[0]); T("streakRange", `${S.streak[1]} 到 ${S.streak[2]}`); T("active", `全年 ${S.active_days} 天在线`);
